@@ -351,3 +351,14 @@ button { font-family: inherit; cursor: pointer; }
   line-height: 1.6;
 }
 .insight .small { font-size: 11px; color: #999; }
+#toast {
+  position: fixed; bottom: 30px; left: 50%;
+  transform: translateX(-50%);
+  background: #333; color: #fff;
+  padding: 12px 24px; border-radius: 20px;
+  opacity: 0; transition: opacity 0.3s;
+  pointer-events: none; z-index: 100;
+}
+#toast.show { opacity: 1; }
+.day.closed { background: #f0f0f0; color: #aaa; }
+#ai-result { white-space: pre-wrap; margin: 10px 0; line-height: 1.7; }

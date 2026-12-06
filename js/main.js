@@ -75,6 +75,7 @@ function dayKey(d) {
 }
 //"2026-11-28" → "11月28日（土）"
 function dayLabel(key) {
+    if (!key) return "日付なし";   //古いメモなど、日付がないとき
   const [y, m, d] = key.split("-").map(Number);
   const week = ["日","月","火","水","木","金","土"][new Date(y, m - 1, d).getDay()];
   return m + "月" + d + "日（" + week + "）";
@@ -89,6 +90,14 @@ function schoolOf(v) { return SCHOOLS.find(function(s) { return s.v === v; }); }
 function isHard(c) { return c && (c.mood <= 2 || c.school === "notwant" || c.school === "talk"); }
 //新しい日付が上になるように並べたキー
 function sortedKeys() { return Object.keys(cards).sort().reverse(); }
+
+//学校休業日なら理由を返す（祝日名か「土日」）。授業日なら ""
+function closedName(key) {
+  if (holidays[key]) return holidays[key];
+  const [y, m, d] = key.split("-").map(Number);
+  const w = new Date(y, m - 1, d).getDay();
+  return (w === 0 || w === 6) ? "土日" : "";
+}
 
 //カードの中身（こども・おや共通）を作る
 function cardBody(key, c) {
@@ -405,11 +414,17 @@ function startParent() {
     renderParent();
   }));
 
-  //おやのメモを受信する
+    //おやのメモを受信する
   stops.push(onValue(ref(db, "notes/" + family + "/" + child), function(snap) {
     notes = snap.val() || {};
     renderParent();
   }));
+
+  //祝日APIから祝日を取得する（キー不要）
+  $.getJSON("https://holidays-jp.github.io/api/v1/date.json", function(data) {
+    holidays = data;
+    renderParent();
+  });
 }
 
 //タブきりかえ
@@ -495,6 +510,7 @@ function renderCalendar() {
     if (key === today)  $d.addClass("today");
     if (key === selDay) $d.addClass("sel");
     if (isHard(c))      $d.addClass("hard");
+    if (closedName(key)) $d.addClass("closed");
     $cal.append($d);
   }
 }
@@ -528,6 +544,15 @@ function renderDetail() {
     $d.append($('<div class="empty">').text(dayLabel(selDay) + " のカードは まだありません"));
   }
 
+    //学校休業日は出席を記録しない
+  const closed = closedName(selDay);
+  if (closed) {
+    $d.append($('<div class="card">').append(
+      $('<div class="date">').text("🏫 " + dayLabel(selDay) + " は学校休業日（" + closed + "）")
+    ));
+    return;
+  }
+
   //出席の記録（カードがない日でも記録できる）
   const $att = $('<div class="attend-btns">');
   ATTENDS.forEach(function(a) {
@@ -540,6 +565,8 @@ function renderDetail() {
     $att
   ));
 }
+
+
 
 //出席を記録する（もう一度押すと取り消し）
 $("#detail").on("click", ".attend-btns button", function() {
@@ -592,9 +619,11 @@ $("#n-tags").on("click", "button", function() {
 //1.送信処理（えらんだ日のメモとして保存）
 $("#n-send").on("click", function() {
   const text = $("#n-text").val().trim();
-  if (!text) return;
+ if (!text) { showToast("メモを入れてください"); return; }
   const newRef = push(ref(db, "notes/" + family + "/" + child));   //ユニークKEYを生成
-  set(newRef, { uname: myName, day: selDay, tag: noteTag, text: text, time: Date.now() });
+    set(newRef, { uname: myName, day: selDay, tag: noteTag, text: text, time: Date.now() })
+    .then(function() { showToast("📝 メモを記録しました"); })
+    .catch(function() { showToast("⚠ 記録できませんでした"); });
   $("#n-text").val("");
   noteTag = "";
   $("#n-tags button").removeClass("on");
@@ -663,6 +692,7 @@ function renderWeekChart() {
     const w = d.getDay();
     if (w === 0 || w === 6) continue;   //土日はとばす
     const key = dayKey(d);
+        if (holidays[key]) continue;   //祝日はとばす
     const col = cols[w - 1];
     if (attends[key]) {
       col.counts[attends[key]] = (col.counts[attends[key]] || 0) + 1;
@@ -726,3 +756,94 @@ function renderNoteList() {
   }
   keys.forEach(function(k) { $list.append(memoItem(k, notes[k], true)); });
 }
+
+//画面の下に2秒だけメッセージを出す
+function showToast(message) {
+  $("#toast").text(message).addClass("show");
+  setTimeout(function() { $("#toast").removeClass("show"); }, 2000);
+}
+let holidays = {};       //祝日 { "2026-01-01": "元日" }（APIから取得）
+//音声入力（Web Speech API・キー不要）
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+$("#n-voice").on("click", function() {
+  if (!SpeechRec) { showToast("このブラウザは音声入力に対応していません"); return; }
+  const rec = new SpeechRec();
+  rec.lang = "ja-JP";
+  rec.onresult = function(e) {
+    const said = e.results[0][0].transcript;   //聞き取った文字
+    $("#n-text").val($("#n-text").val() + said);
+  };
+  rec.onend = function() { $("#n-voice").text("🎤 話して入力"); };
+  rec.start();
+  $("#n-voice").text("🎙 聞いています…");
+});
+
+//======================
+// Gemini でふりかえり要約
+//======================
+//キーはこの端末の localStorage にだけ保存（GitHubには載らない）
+function getGeminiKey() {
+  let key = "";
+  try { key = localStorage.getItem("kyou_gemini_key") || ""; } catch (e) {}
+  if (!key) {
+    key = (window.prompt("Gemini の APIキーを入れてください（この端末にだけ保存されます）") || "").trim();
+    if (key) { try { localStorage.setItem("kyou_gemini_key", key); } catch (e) {} }
+  }
+  return key;
+}
+
+//えらんだ期間の記録を、AIに渡す文章にまとめる
+function periodText(months) {
+  const from = new Date();
+  from.setMonth(from.getMonth() - months);
+  const fromKey = dayKey(from);
+  const lines = [];
+  Object.keys(cards).forEach(function(k) {
+    if (k < fromKey) return;
+    const c = cards[k], m = moodOf(c.mood), s = schoolOf(c.school);
+    lines.push(k + " こども：" + (m ? m.label : "") + "／" + (s ? s.label : "") + (c.note ? "／" + c.note : ""));
+  });
+  Object.keys(attends).forEach(function(k) {
+    if (k < fromKey) return;
+    const a = ATTENDS.find(function(x) { return x.v === attends[k]; });
+    lines.push(k + " 出席：" + (a ? a.label : ""));
+  });
+  Object.keys(notes).forEach(function(k) {
+    const n = notes[k];
+     if (!n.day || n.day < fromKey) return;
+    lines.push(n.day + " おやのメモ：" + (n.tag || "") + " " + n.text);
+  });
+  return lines.sort().join("\n");
+}
+
+$("#ai-periods").on("click", "button", function() {
+  const months = Number($(this).attr("data-months"));
+  const label = $(this).text();
+  const data = periodText(months);
+  if (!data) { $("#ai-result").text("この期間の記録がありません"); return; }
+  const key = getGeminiKey();
+  if (!key) return;
+
+  $("#ai-result").text("🤖 " + label + "分をまとめています…");
+  const ask = "あなたは学校に行きづらい子どもと家族に寄り添う支援者です。" +
+    "次は、ある子どもの" + label + "分の記録（こどもの気持ちカード・出席・保護者のメモ）です。" +
+    "保護者向けに、やさしい日本語で次の3つを短くまとめてください。" +
+    "1. 全体の様子 2. 気になる傾向（曜日や出来事） 3. 学校と話すときに伝えるとよいこと\n\n" + data;
+
+  fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+    body: JSON.stringify({ contents: [{ parts: [{ text: ask }] }] })
+  })
+    .then(function(res) { return res.json(); })
+    .then(function(json) {
+      if (json.error) { $("#ai-result").text("⚠ " + json.error.message); return; }
+      $("#ai-result").text(json.candidates[0].content.parts[0].text);
+    })
+    .catch(function() { $("#ai-result").text("⚠ つながりませんでした"); });
+});
+
+$("#ai-key-reset").on("click", function() {
+  try { localStorage.removeItem("kyou_gemini_key"); } catch (e) {}
+  showToast("キーを消しました。次に要約するときに入れなおせます");
+});

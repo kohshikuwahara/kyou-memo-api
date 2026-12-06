@@ -130,12 +130,23 @@
         <div id="day-memos"></div>
         <div class="tags" id="n-tags"></div>
         <textarea id="n-text" rows="3" placeholder="何があったか（学校と話すときに役立ちます）"></textarea>
+        <button id="n-voice" type="button">🎤 話して入力</button>
         <button id="n-send" class="main-btn">この日のメモを記録する</button>
       </div>
     </div>
 
     <!-- タブ2：ふりかえり（ときどき見返す） -->
     <div class="section hidden" id="tab-review">
+      <div class="card">
+  <div class="date">🤖 AIでふりかえり（Gemini）</div>
+  <div id="ai-periods" class="attend-btns">
+    <button data-months="1">1ヶ月</button>
+    <button data-months="3">3ヶ月</button>
+    <button data-months="6">半年</button>
+  </div>
+  <div id="ai-result"></div>
+  <button id="ai-key-reset" type="button" class="sub-btn">キーを入れなおす</button>
+</div>
       <h2>曜日ごとの様子（直近4週間）</h2>
       <div id="week-chart"></div>
       <div id="week-insight"></div>
@@ -162,5 +173,6 @@
 <!--** 以下Firebase **-->
 <script type="module" src="js/main.js"></script>
 
+<div id="toast"></div>
 </body>
 </html>
